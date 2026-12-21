@@ -2542,13 +2542,13 @@ function renderSettingsHTML(){
   const adminTabs=[['company','Company Profile'],['labour','Labour Items'],['darmeas','DAR Measurements'],['perms','Repair Permissions'],['users','Users & Access']];
   const dataTabs=canMasterData()?[['customers','Customers'],['suppliers','Suppliers']]:[];
   const idTabs=canManageIdentity()?[['identity','Unit Identity']]:[];
-  const stabs = isAdmin ? adminTabs.concat([['workshops','Workshops']], idTabs, dataTabs) : idTabs.concat(dataTabs);
+  const stabs = isAdmin ? adminTabs.concat([['workshops','Workshops']], idTabs, [['history','ERP History']], dataTabs) : idTabs.concat(dataTabs);
   const allowed = stabs.map(t=>t[0]);
   const curTab = allowed.includes(stab) ? stab : (allowed[0]||'customers');
   return `
   <div class="page-header"><div><h2 class="page">Settings</h2><div class="sub">${isAdmin?'Company defaults, labour rates, permissions, users, and master data (customers &amp; suppliers).':'Maintain customers &amp; suppliers.'}</div></div></div>
   <div class="tabs">${stabs.map(([k,l])=>`<button class="${curTab===k?'active':''}" onclick="setSettingsTab('${k}')">${esc(l)}</button>`).join('')}</div>
-  ${curTab==='identity'?renderIdentityTab():curTab==='workshops'?renderWorkshopsTab():(sections[curTab]||sections[allowed[0]]||'')}`;
+  ${curTab==='identity'?renderIdentityTab():curTab==='workshops'?renderWorkshopsTab():curTab==='history'?renderHistoryTab():(sections[curTab]||sections[allowed[0]]||'')}`;
 }
 
 /* ---- Settings tabs: Customers & Suppliers (master data) ---- */

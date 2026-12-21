@@ -558,3 +558,308 @@ async function rrscUpdate(table, id, patch){
   if(error){ toast('Could not save: '+error.message); }
   await rrscReload();
 }
+
+/* =====================================================================
+   ERP HISTORY IMPORT (migration 59)
+   Loads past jobs from a NetSuite sales-order-lines export as completed
+   work orders. Every line is checked first; nothing is saved until the
+   Admin presses Import, and only lines that pass are loaded.
+   Rule (same idea as the RRSC guide): a line loads only when its OEM part
+   number is on a drawing and the machine model settles to one drawing.
+   ===================================================================== */
+const hist = { fileName:'', header:[], rows:[], map:{}, split:true, check:null, busy:false };
+
+const HIST_FIELDS = [
+  ['so',       'Sales order no.', true,  ['document number','sales order','so number','so no','so #','tran id','transaction number','order number','number']],
+  ['line',     'SO line',         false, ['line number','line id','line #','line']],
+  ['date',     'Order date',      true,  ['order date','trandate','tran date','date']],
+  ['customer', 'Customer',        true,  ['customer','entity','client','name']],
+  ['part',     'Part / item no.', true,  ['oem part','part number','part no','item number','item','part','sku']],
+  ['desc',     'Description',     false, ['item description','description','memo']],
+  ['model',    'Machine model',   false, ['machine model','model','machine','equipment']],
+  ['qty',      'Quantity',        false, ['quantity','qty']],
+  ['amount',   'Amount',          false, ['amount','total','value','gross']],
+  ['ship',     'Ship / delivery date', false, ['ship date','shipped','delivery date','fulfil']],
+  ['type',     'Job type / class',false, ['job type','class','category','type']],
+  ['msn',      'Machine S/N',     false, ['machine s/n','machine serial','serial']],
+  ['fleet',    'Fleet no.',       false, ['fleet','unit no','unit #']]
+];
+
+function canImportHistory(){ return hasRole('Admin'); }
+
+function _cellVal(c){
+  if(c == null) return '';
+  if(c instanceof Date) return c;
+  if(typeof c === 'object'){
+    if(c.result != null) return c.result;
+    if(c.text != null) return c.text;
+    if(Array.isArray(c.richText)) return c.richText.map(r=>r.text).join('');
+  }
+  return c;
+}
+function _parseCsv(text){
+  const out=[]; let row=[], cur='', q=false;
+  for(let i=0;i<text.length;i++){
+    const ch=text[i];
+    if(q){ if(ch==='"'){ if(text[i+1]==='"'){ cur+='"'; i++; } else q=false; } else cur+=ch; }
+    else if(ch==='"') q=true;
+    else if(ch===','){ row.push(cur); cur=''; }
+    else if(ch==='\n' || ch==='\r'){ if(ch==='\r' && text[i+1]==='\n') i++; row.push(cur); out.push(row); row=[]; cur=''; }
+    else cur+=ch;
+  }
+  if(cur!=='' || row.length){ row.push(cur); out.push(row); }
+  return out.filter(r => r.some(c => String(c).trim()!==''));
+}
+function _histDate(v){
+  if(v instanceof Date && !isNaN(v)) return v.toISOString().slice(0,10);
+  const s = String(v==null?'':v).trim(); if(!s) return null;
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if(m) return `${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`;
+  m = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})$/);          // NetSuite PNG: d/m/yyyy
+  if(m){ const y = m[3].length===2 ? '20'+m[3] : m[3]; return `${y}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`; }
+  if(/^\d{5}$/.test(s)){ const d = new Date(Date.UTC(1899,11,30) + Number(s)*86400000); return d.toISOString().slice(0,10); }
+  return null;
+}
+const _key = s => String(s||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+
+function _guessMap(header){
+  const h = header.map(x => String(x||'').toLowerCase().trim());
+  const used = new Set(); const map = {};
+  for(const [k,,, kws] of HIST_FIELDS){
+    let best=-1, bestScore=0;
+    h.forEach((col,i)=>{
+      if(used.has(i)) return;
+      kws.forEach((kw,rank)=>{
+        const sc = col===kw ? 300-rank : col.startsWith(kw) ? 200-rank : col.includes(kw) ? 100-rank : 0;
+        if(sc>bestScore){ bestScore=sc; best=i; }
+      });
+    });
+    if(best>=0){ map[k]=best; used.add(best); }
+  }
+  return map;
+}
+
+async function histLoadFile(inputEl){
+  const f = inputEl && inputEl.files && inputEl.files[0]; if(!f) return;
+  try{
+    let rows=[];
+    if(/\.csv$/i.test(f.name)) rows = _parseCsv(await f.text());
+    else {
+      const wb=new ExcelJS.Workbook(); await wb.xlsx.load(await f.arrayBuffer());
+      const ws=wb.worksheets[0]; if(!ws) return toast('No sheet found.');
+      ws.eachRow({includeEmpty:false}, r => rows.push(r.values.slice(1).map(_cellVal)));
+    }
+    // header = the row (in the first 15) whose cells match the most field names;
+    // NetSuite exports often start with a title row
+    const kws = HIST_FIELDS.flatMap(f => f[3]);
+    let hi = 0, best = -1;
+    rows.slice(0,15).forEach((r,i) => {
+      const cells = r.map(c => String(c==null?'':c).toLowerCase().trim()).filter(Boolean);
+      const sc = cells.filter(c => c.length < 40 && kws.some(k => c.includes(k))).length;
+      if(cells.length >= 2 && sc > best){ best = sc; hi = i; }
+    });
+    hist.fileName = f.name; hist.header = rows[hi].map(c => String(c==null?'':c).trim());
+    hist.rows = rows.slice(hi+1).map((r,i)=>({n: hi+i+2, v:r}));
+    hist.map = _guessMap(hist.header); hist.check = null;
+    render();
+  }catch(e){ toast('Could not read the file: '+e.message); }
+  if(inputEl) inputEl.value='';
+}
+function histSetMap(k, v){ if(v==='') delete hist.map[k]; else hist.map[k]=Number(v); hist.check=null; render(); }
+function histSetSplit(on){ hist.split=!!on; hist.check=null; render(); }
+
+// Works out, for every line, either the units to load or the reason it can't be loaded.
+function histCheck(){
+  const missing = HIST_FIELDS.filter(f => f[2] && hist.map[f[0]]==null).map(f => f[1]);
+  if(missing.length) return toast('Match these columns first: '+missing.join(', '));
+  const g = (r,k) => hist.map[k]==null ? '' : _cellVal(r.v[hist.map[k]]);
+  const gs = (r,k) => { const v=g(r,k); return v instanceof Date ? v.toISOString().slice(0,10) : String(v==null?'':v).trim(); };
+
+  const custBy = (txt) => {
+    const t = txt.toLowerCase(); if(!t) return null;
+    return customers.find(c => (c.account_no||'').toLowerCase()===t || (c.name||'').toLowerCase()===t)
+        || customers.find(c => c.account_no && t.startsWith((c.account_no||'').toLowerCase()+' ') && t.endsWith((c.name||'').toLowerCase()))
+        || customers.find(c => (c.name||'').length>3 && t.includes((c.name||'').toLowerCase()))
+        || null;
+  };
+  const modelKeyOf = id => { const m=_byId(rrsc.models,id); return m ? _key(m.name) : ''; };
+  const allModelKeys = rrsc.models.map(m => ({id:m.id, k:_key(m.name)})).filter(x => x.k.length>=3);
+
+  const lines = []; const rejects = [];
+  for(const r of hist.rows){
+    const so = rrscNorm(gs(r,'so')); if(!so) continue;
+    const base = {row:r.n, so, line:gs(r,'line')||null, customerTxt:gs(r,'customer'), partTxt:gs(r,'part'), desc:gs(r,'desc')};
+    const rej = reason => rejects.push(Object.assign(base,{reason}));
+
+    const date = _histDate(g(r,'date')); if(!date){ rej('Order date not readable'); continue; }
+    const cust = custBy(base.customerTxt); if(!cust){ rej('Customer not in the Customer list'); continue; }
+
+    const partFull = rrscNorm(base.partTxt); if(!partFull){ rej('No part number'); continue; }
+    let cands = rrsc.drawings.filter(d => d.active && d.oem_part_no === partFull);
+    if(!cands.length){ const first = rrscNorm(partFull.split(' ')[0]); cands = rrsc.drawings.filter(d => d.active && d.oem_part_no === first); }
+    if(!cands.length){ rej('Part number not on any drawing'); continue; }
+
+    const text = _key(base.desc+' '+gs(r,'model'));
+    const named = allModelKeys.filter(x => text.includes(x.k)).map(x => x.id);
+    let dw = null;
+    if(cands.length === 1){
+      const c = cands[0];
+      if(c.machine_model_id && named.length && !named.includes(c.machine_model_id)){
+        rej('ERP text names '+named.map(modelLabel).join(' / ')+'; drawing '+c.drawing_ref+' is for '+modelLabel(c.machine_model_id)); continue;
+      }
+      dw = c;
+    } else {
+      const hits = cands.filter(c => c.machine_model_id && text.includes(modelKeyOf(c.machine_model_id)));
+      if(hits.length !== 1){ rej('Part number fits '+cands.length+' drawings; the line does not settle which model'); continue; }
+      dw = hits[0];
+    }
+
+    let qty = 1;
+    if(hist.map.qty != null){
+      const q = Number(String(g(r,'qty')).replace(/,/g,''));
+      if(!Number.isInteger(q) || q <= 0){ rej('Quantity must be a whole number above zero'); continue; }
+      qty = q;
+    }
+    const amtTxt = String(g(r,'amount')).replace(/,/g,'').trim();
+    const amount = amtTxt==='' ? null : Number(amtTxt);
+    if(amount!=null && !isFinite(amount)){ rej('Amount not readable'); continue; }
+    if(amount!=null && amount < 0){ rej('Negative amount (credit or discount line)'); continue; }
+
+    const t = gs(r,'type').toLowerCase();
+    let wo_type='STANDARD', work_type='REPAIR', note='';
+    if(/\bnew\b/.test(t))           { wo_type='NEW CYLINDER';   work_type='NEW'; }
+    else if(/exchange/.test(t))     { wo_type='REMAN CYLINDER'; work_type='EXCHANGE'; }
+    else if(/warrant/.test(t))      { wo_type='WARRANTY';       work_type='WARRANTY'; }
+    else if(/reman/.test(t))        { note='ERP says Reman; loaded as Repair (ERP does not separate repair, exchange and core)'; }
+
+    lines.push({ row:r.n, so, line:base.line, date, ship:_histDate(g(r,'ship')), cust, part:base.partTxt, desc:base.desc,
+                 dw, qty, amount, wo_type, work_type, note, msn:rrscNorm(gs(r,'msn')), fleet:rrscNorm(gs(r,'fleet')) });
+  }
+
+  // Units and WO numbers. One WO per unit; an SO with several units gets -1, -2, ...
+  const unitsBySo = {}; lines.forEach(l => unitsBySo[l.so] = (unitsBySo[l.so]||0) + l.qty);
+  const seqBySo = {}; const units = []; const skipped = [];
+  for(const l of lines){
+    if(!hist.split && unitsBySo[l.so] > 1){
+      rejects.push({row:l.row, so:l.so, line:l.line, customerTxt:l.cust.name, partTxt:l.part, desc:l.desc,
+                    reason:'Sales order carries '+unitsBySo[l.so]+' cylinders (splitting is off)'});
+      continue;
+    }
+    const baseNo = /^SO/i.test(l.so) ? l.so.replace(/^SO/i,'WO') : 'WO-'+l.so;
+    for(let u=1; u<=l.qty; u++){
+      seqBySo[l.so] = (seqBySo[l.so]||0) + 1;
+      const wo_number = unitsBySo[l.so] > 1 ? baseNo+'-'+seqBySo[l.so] : baseNo;
+      const unit = { wo_number, l, erp_unit:u };
+      const dup = workOrders.find(w => w.wo_number === wo_number ||
+                   (w.erp_so_no === l.so && (w.erp_line||'') === (l.line||'') && (w.erp_unit||1) === u));
+      if(dup) skipped.push(unit); else units.push(unit);
+    }
+  }
+  const reasons = {}; rejects.forEach(x => reasons[x.reason.replace(/^ERP text names .*$/, 'ERP text names a different model than the drawing')] =
+                                      (reasons[x.reason.replace(/^ERP text names .*$/, 'ERP text names a different model than the drawing')]||0)+1);
+  hist.check = { lines, units, skipped, rejects, reasons, notes: lines.filter(l=>l.note).length };
+  render();
+}
+
+// Split a line amount across its units in whole cents; the last unit takes the
+// remainder so the units always add back to the line (100.00 / 3 = 33.33, 33.33, 33.34).
+function _histUnitAmount(amount, qty, unit){
+  if(amount==null) return null;
+  const cents = Math.round(amount*100), each = Math.trunc(cents/qty);
+  return (unit === qty ? cents - each*(qty-1) : each) / 100;
+}
+function _histPayload(u){
+  const l = u.l;
+  return {
+    wo_number:u.wo_number, wo_type:l.wo_type, work_type:l.work_type, wo_status:'COMPLETED',
+    source:'ERP_HISTORY', erp_so_no:l.so, erp_line:l.line, erp_unit:u.erp_unit,
+    customer:l.cust.name, date_received:l.date, delivery_date:l.ship||l.date,
+    description:l.desc||null, customer_description:l.desc||null, part_number:l.part||null,
+    drawing_id:l.dw.id, machine_sn:l.msn, fleet_no:l.fleet, quantity:1,
+    invoice_amount: _histUnitAmount(l.amount, l.qty, u.erp_unit),
+    currency: settings.default_currency||'PGK',
+    comments: 'Loaded from NetSuite '+l.so+(l.line?' line '+l.line:'')+(l.note?' · '+l.note:'')
+  };
+}
+
+async function histImport(){
+  if(!canImportHistory()) return toast('Admin only.');
+  const c = hist.check; if(!c || !c.units.length) return toast('Nothing to import.');
+  if(hist.busy) return; hist.busy = true; render();
+  let ok=0; const failed=[];
+  try{
+    for(let i=0;i<c.units.length;i+=50){
+      const batch = c.units.slice(i,i+50);
+      const res = await sb.from('work_orders').insert(batch.map(_histPayload));
+      if(!res.error){ ok += batch.length; continue; }
+      for(const u of batch){                       // find the bad row(s)
+        const r1 = await sb.from('work_orders').insert(_histPayload(u));
+        if(r1.error) failed.push({u, msg:r1.error.message}); else ok++;
+      }
+      toast('Imported '+ok+' of '+c.units.length+'...');
+    }
+  } finally { hist.busy = false; }
+  await loadWorkOrders();
+  hist.lastResult = {ok, failed};
+  histCheck();
+  toast('History import: '+ok+' work orders loaded'+(failed.length?', '+failed.length+' refused by the database':'')+'.');
+}
+
+async function histReport(){
+  const c = hist.check; if(!c) return;
+  const wb=new ExcelJS.Workbook();
+  const a=wb.addWorksheet('Will load');
+  styleHeaderRow(a.addRow(['WO No.','SO No.','SO line','Unit','Order date','Customer','Part no (ERP)','Drawing','Machine model','Product type','Work type','Amount','Note']));
+  c.units.forEach(u=>{ const l=u.l; a.addRow([u.wo_number,l.so,l.line||'',u.erp_unit,l.date,l.cust.name,l.part,l.dw.drawing_ref,modelLabel(l.dw.machine_model_id),ptypeLabel(l.dw.product_type_id),WORK_TYPE_LABEL[l.work_type],l.amount==null?'':_histUnitAmount(l.amount,l.qty,u.erp_unit),l.note]); });
+  const r=wb.addWorksheet('Rejected');
+  styleHeaderRow(r.addRow(['File row','SO No.','SO line','Customer (ERP)','Part no (ERP)','Description','Reason']));
+  c.rejects.forEach(x=>r.addRow([x.row,x.so,x.line||'',x.customerTxt,x.partTxt,x.desc,x.reason]));
+  const s=wb.addWorksheet('Already loaded');
+  styleHeaderRow(s.addRow(['WO No.','SO No.','SO line','Unit']));
+  c.skipped.forEach(u=>s.addRow([u.wo_number,u.l.so,u.l.line||'',u.erp_unit]));
+  [a,r,s].forEach(ws=>{ setColumnWidths(ws,18); borderAllUsed(ws); });
+  await downloadWorkbook(wb, 'ERP_History_Check_'+(hist.fileName||'file').replace(/\.[^.]+$/,'')+'.xlsx');
+}
+
+function renderHistoryTab(){
+  if(!rrsc.ready) return `<div class="card"><div class="empty">ERP history needs migrations 54 to 59.</div></div>`;
+  const fileCard = `<div class="card"><div class="card-title">ERP history <span class="small-text">— load past jobs from a NetSuite sales order lines export (.xlsx or .csv)</span></div>
+    <div class="note">Each unit becomes a completed work order numbered from its sales order (SO-AP-0000062 becomes WO-AP-0000062). A line loads only when its customer is in the Customer list and its part number is on a drawing that settles to one machine model. Load customers and drawings first. Nothing is saved until you press Import.</div>
+    <div class="btn-row" style="margin-top:10px">
+      <label class="btn sm" style="cursor:pointer;margin:0">Choose export file<input type="file" accept=".xlsx,.csv" style="display:none" onchange="histLoadFile(this)"></label>
+      ${hist.fileName?`<span class="small-text">${esc(hist.fileName)} · ${hist.rows.length} rows</span>`:''}
+    </div>
+    <div class="small-text" style="margin-top:6px">On file now: ${customers.length} customers, ${rrsc.drawings.filter(d=>d.active).length} active drawings, ${workOrders.filter(w=>w.source==='ERP_HISTORY').length} history work orders.</div></div>`;
+  if(!hist.header.length) return fileCard;
+
+  const colOpts = sel => `<option value="">— not in file —</option>` + hist.header.map((h,i)=>`<option value="${i}" ${sel===i?'selected':''}>${esc(h||('Column '+(i+1)))}</option>`).join('');
+  const mapCard = `<div class="card"><div class="card-title">Match the columns</div>
+    <div class="grid grid-2">${HIST_FIELDS.map(([k,label,req])=>`<div class="field"><label>${esc(label)}${req?' *':''}</label>
+      <select onchange="histSetMap('${k}',this.value)">${colOpts(hist.map[k])}</select></div>`).join('')}</div>
+    <label class="small-text" style="display:flex;gap:6px;align-items:center;width:auto"><input type="checkbox" style="width:auto;margin:0" ${hist.split?'checked':''} onchange="histSetSplit(this.checked)">
+      Load each unit as its own WO when a sales order or line carries more than one cylinder (off = reject those lines)</label>
+    <div class="btn-row" style="margin-top:10px"><button class="btn" onclick="histCheck()">Check file</button></div></div>`;
+
+  const c = hist.check;
+  if(!c) return fileCard + mapCard;
+  const reasonRows = Object.entries(c.reasons).sort((a,b)=>b[1]-a[1]).map(([r,n])=>`<tr><td>${esc(r)}</td><td style="text-align:right">${n}</td></tr>`).join('');
+  const prev = c.units.slice(0,30).map(u=>`<tr><td>${esc(u.wo_number)}</td><td>${fmtDate(u.l.date)}</td><td>${esc(u.l.cust.name)}</td><td>${esc(u.l.dw.oem_part_no||'')}</td>
+      <td>${esc(u.l.dw.drawing_ref)}</td><td>${esc(modelLabel(u.l.dw.machine_model_id))}</td><td>${esc(WORK_TYPE_LABEL[u.l.work_type])}</td></tr>`).join('');
+  const lr = hist.lastResult;
+  const resCard = `<div class="card"><div class="card-title">Check result</div>
+    <div class="kpi-row">
+      <div class="kpi k-green"><div class="num">${c.units.length}</div><div class="lbl">Work orders to load</div></div>
+      <div class="kpi k-red"><div class="num">${c.rejects.length}</div><div class="lbl">Lines rejected</div></div>
+      <div class="kpi k-blue"><div class="num">${c.skipped.length}</div><div class="lbl">Already loaded</div></div>
+      <div class="kpi k-gold"><div class="num">${c.notes}</div><div class="lbl">Reman in ERP, loaded as Repair</div></div>
+    </div>
+    ${reasonRows?`<div class="table-wrap"><table><thead><tr><th>Why lines were rejected</th><th>Lines</th></tr></thead><tbody>${reasonRows}</tbody></table></div>`:''}
+    ${prev?`<div class="table-wrap" style="margin-top:10px;max-height:320px"><table><thead><tr><th>WO No.</th><th>Order date</th><th>Customer</th><th>OEM part</th><th>Drawing</th><th>Machine model</th><th>Work type</th></tr></thead><tbody>${prev}</tbody></table></div>
+      ${c.units.length>30?`<div class="small-text">First 30 of ${c.units.length} shown. The check report lists all.</div>`:''}`:''}
+    ${lr?`<div class="note" style="margin-top:8px">Last import: ${lr.ok} loaded${lr.failed.length?', '+lr.failed.length+' refused: '+esc(lr.failed.slice(0,3).map(f=>f.u.wo_number+' ('+f.msg+')').join('; ')):''}.</div>`:''}
+    <div class="btn-row" style="margin-top:10px">
+      <button class="btn ghost" onclick="histReport()">Download check report (Excel)</button>
+      ${canImportHistory()&&c.units.length?`<button class="btn success" ${hist.busy?'disabled':''} onclick="histImport()">${hist.busy?'Importing…':'Import '+c.units.length+' work orders'}</button>`:''}
+    </div></div>`;
+  return fileCard + mapCard + resCard;
+}

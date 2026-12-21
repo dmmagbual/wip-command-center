@@ -1,6 +1,6 @@
 # Phase 1: RRSC integration design
 
-Status: 54 to 56 built (plus fixes 57 and 58), tested on a local Postgres copy of the Neon schema. The serialised-unit migrations are renumbered 59 to 62 and wait on decisions D1 to D4.
+Status: 54 to 56 built (plus fixes 57 and 58), tested on a local Postgres copy of the Neon schema. The serialised-unit migrations are renumbered 60 to 63 and wait on decisions D1 to D4.
 Basis: WIP Command Center on Neon (commit d4c99e4, 21 Dec 2026), migrations 01 to 53, and the RRSC Platform Management Guide v0.2.196 PNG edition (Rev 16 Dec 2026).
 
 ## 1. Goal
@@ -27,7 +27,7 @@ The pitch to management is one system from receiving to invoice, with a value on
 4. Posted history is never edited. Corrections are reversing entries.
 5. Field names follow Sean's guide where one exists, so data can move between the two systems.
 
-## 4. Data model (migrations 54 to 56 built; 59 to 62 planned)
+## 4. Data model (migrations 54 to 56 built; 59 built (ERP history); 60 to 63 planned)
 
 All new columns are nullable or defaulted, so existing rows and screens keep working. New tables get RLS using the existing `app_has_any()` and `app_is_admin()` helpers.
 
@@ -48,21 +48,21 @@ All new columns are nullable or defaulted, so existing rows and screens keep wor
 - `current_destination`: live target. A difference from planned is the exception flag on the WIP Register.
 - Owner is derived from work type and destination, never typed. A change of owner goes through `fn_change_owner()`, which posts a ledger event (section 5).
 
-### 59 Serialised units
+### 60 Serialised units
 - `units`: serial (unique), kind (PRODUCT or COMPONENT), component_kind (ROD, BARREL, PISTON, GLAND, BOLTS), drawing_id, owner (CUSTOMER or AKALIKO), customer_id, status (IN_WIP, STOCK, ALLOCATED, QUARANTINE, CONSIGNED, SOLD, SCRAPPED), condition (READY, EVALUATE, QUARANTINE), location, parent_unit_id, carrying_cost numeric(18,2), current_wo_id.
 - `unit_events`: append-only. event_type, unit_id, wo_id, value_change, carrying_cost_after, ref_no, actor, at. Carrying cost is the sum of value_change, so it can always be rebuilt from events.
 - Serial rule from the guide: a serial found on the unit is keyed as found; the system issues its own only when none is found.
 
-### 60 Component Register and Build Opportunity
+### 61 Component Register and Build Opportunity
 - Component Register screen: units where kind = COMPONENT and owner = AKALIKO, with status, condition, location and carrying cost.
 - `v_build_opportunities`: drawings where every component kind in the drawing's bom has a unit in STOCK and READY (green), or where one is EVALUATE (orange).
 - `fn_activate_build(drawing_id, unit_ids[], outcome, destination)`: one transaction. Locks the units `for update`, checks they are still STOCK, creates the REMAN work order, issues the product serial, moves the components to ALLOCATED. A unit can't be promised to two builds.
 
-### 61 Product Register and Product Pull
+### 62 Product Register and Product Pull
 - Product Register screen: units where kind = PRODUCT and owner = AKALIKO, plus Build Opportunity rows.
 - `fn_issue_unit(unit_id, customer_id, outcome SALE or CONSIGN, core_owed boolean)`: creates the issue work order entering at Packing, posts the ownership event, opens a core obligation if needed.
 
-### 62 Core obligations
+### 63 Core obligations
 - `core_obligations`: customer_id, issued_unit_id, wo_id, core_charge, due_date, status (OWED, RECEIVED, CHARGED, WAIVED), received_unit_id.
 - A Dashboard tile for cores owed, and an overdue list for Sales and Accounting.
 
@@ -123,11 +123,15 @@ Sean names six shared keys but lists only the sales order line and the item rece
 1. Fixed in 57. `fn_complete_to_stock` (45) rounded unit cost before multiplying, so value leaks. Example: production cost PGK 1,000.00 for 3 units posts 3 × 333.33 = PGK 999.99. Fix: post the last unit (or line_value) at the remainder.
 2. `inventory_items` stores qty_on_hand and unit_cost as running balances. They are only changed by posting functions, but nothing checks them against `inv_txn`. The check in section 9 closes this.
 
+## 10a. ERP history import (59, built)
+
+Settings ▸ ERP History (Admin). Reads a NetSuite sales order lines export (.xlsx or .csv), matches its columns, checks every line and shows what will load and why the rest can't, before anything is saved. One completed WO per unit, numbered from the SO (SO-AP-0000062 → WO-AP-0000062; -1, -2 when an SO carries more than one unit). A line loads only when the customer is in the Customer list and the part number is on a drawing that settles to one machine model. Line amounts are split across units in whole cents, the last unit taking the remainder. Lines the ERP calls Reman load as Repair with a note, because the ERP does not separate repair, exchange and core. Re-running the same file skips what is already loaded.
+
 ## 11. Out of scope for Phase 1
 
 8-stage warranty workflow, Machine Register and fleet by mine site, Processing view by component, Equipment, Measuring Tooling and Document registers. These are Phase 2.
 
-## 12. Decisions needed before migrations 59 to 62
+## 12. Decisions needed before migrations 60 to 63
 
 - D1. Core value on intake: the core credit given to the customer, a standard value per drawing, or zero.
 - D2. How a core's value splits across its components: equal shares, or a standard ratio per drawing (for example rod 40%, barrel 40%, piston 10%, gland 10%).

@@ -103,4 +103,8 @@ Run after the Neon setup (A to F), in order. Each file is safe to re-run.
 | 57 | `57_fix_complete_to_stock_rounding.sql` | Complete to Stock posted qty × rounded unit cost, losing cents (PGK 1,000.00 for 3 units went in as 999.99). Now posts the full cost. |
 | 58 | `58_fix_wo_guard_missing_columns.sql` | **Fixes a live bug.** The WO guard read six columns that don't exist on `work_orders`, so every WO update by a non-Admin failed with `record "new" has no field "delivery_address"`. Also guards the new identity fields with the Work Order permission. |
 
+| 59 | `59_erp_history.sql` | `source` (APP / ERP_HISTORY), `erp_so_no`, `erp_line`, `erp_unit` on work orders for jobs loaded from NetSuite. The same SO line and unit can only be loaded once; the fields are fixed after insert (Admin correction only). |
+
 The app (`rrsc.js`) checks for these tables at sign-in. Until 54 to 56 are run it shows the old screens.
+
+**After any migration that adds tables or columns:** Neon console ▸ Data API ▸ **Refresh schema cache**, then wait a minute before reloading the app. Until the cache refreshes, the Data API returns new tables as empty.
