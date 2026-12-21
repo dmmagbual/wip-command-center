@@ -15,9 +15,9 @@ const JWKS = createRemoteJWKSet(new URL(AUTH_URL + '/.well-known/jwks.json'));
 let s3;
 function client() {
   if (!s3) s3 = new S3Client({
-    region: process.env.AWS_REGION,
-    endpoint: process.env.AWS_ENDPOINT_URL_S3,
-    credentials: { accessKeyId: process.env.AWS_ACCESS_KEY_ID, secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY },
+    region: process.env.NEON_S3_REGION,
+    endpoint: process.env.NEON_S3_ENDPOINT,
+    credentials: { accessKeyId: process.env.NEON_S3_ACCESS_KEY_ID, secretAccessKey: process.env.NEON_S3_SECRET_ACCESS_KEY },
     forcePathStyle: true,
     requestChecksumCalculation: 'WHEN_REQUIRED',
   });
@@ -27,7 +27,7 @@ const json = (status, body) => new Response(JSON.stringify(body), { status, head
 
 export default async (req) => {
   if (req.method !== 'POST') return json(405, { error: 'POST only' });
-  if (!process.env.AWS_SECRET_ACCESS_KEY) return json(503, { error: 'File storage is not configured yet' });
+  if (!process.env.NEON_S3_SECRET_ACCESS_KEY) return json(503, { error: 'File storage is not configured yet' });
 
   const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
   let sub;
