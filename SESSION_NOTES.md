@@ -49,6 +49,12 @@ copying the `deploy/` folder to Netlify.
   proof of delivery, and (as of this session) per-stage certificates.
 
 ## Recent work (most recent first)
+- **RRSC integration Phase 1 (2026-12-21).** Folds the unit model from Sean's RRSC Platform guide into the app.
+  - New `rrsc.js` (loaded after `wip-app.js`): workshop switch, unit identity section in New WO, Unit identity and Change destination modals on the WO header, Work → Destination column with "changed" and "ID incomplete" flags on Dashboard/Register, register filter "Changed destination only", extra export columns, Settings tabs **Unit Identity** (drawings with Excel import, product types, machine models) and **Workshops** (Admin).
+  - Hooks in `wip-app.js` are small and fall back to the old screens if `rrsc.ready` is false (tables missing).
+  - Migrations 54 to 58 (see MIGRATIONS.md section 6). 58 fixes a live bug: the WO guard referenced columns that don't exist, so every non-Admin WO update failed.
+  - Tested: `tests/rrsc_phase1_db_test.sql` (27 checks, local Postgres 16 with the Neon A to F schema) and a browser run of the screens against an in-memory data layer (21 checks). **Not yet run against Neon.**
+  - Design and open accounting decisions D1 to D4: `docs/PHASE1_RRSC_INTEGRATION.md`.
 - **DAR reworked: pricing moved to component pages, Summary locked (2026-07-28).**
   - Each component page (Rod/Barrel/Gland/Piston/Bolts) now has an EDITABLE
     repair-line table (7 cols: Sub Component, P/N, Qty, Part Received, Repair

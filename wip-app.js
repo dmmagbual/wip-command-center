@@ -23,7 +23,7 @@ let dats = [];
 let dars = [];
 let currentWO = null;    // { wo, findings, labourLines, flatFees, partsLines, approvals, revisions, documents, actualsLabour, actualsParts }
 
-const state = { view:'dashboard', woId:null, tab:'overview', registerFilter:'INPROGRESS', repairStage:'Receiving', settingsTab:'company', invTab:'items', navOpen:{reports:false, help:false}, qaOpen:false, invItemFilter:'', invWoFilter:'', invFrom:'', invTo:'', grnSearch:'', mivSearch:'' };
+const state = { workshopId:null, view:'dashboard', woId:null, tab:'overview', registerFilter:'INPROGRESS', repairStage:'Receiving', settingsTab:'company', invTab:'items', navOpen:{reports:false, help:false}, qaOpen:false, invItemFilter:'', invWoFilter:'', invFrom:'', invTo:'', grnSearch:'', mivSearch:'' };
 let invTxns = [];        // inventory movement ledger (loaded when Inventory opens)
 let costCentres = [];    // non-WO issue reasons
 let invIssuePrefillWo = null;  // WO id to prefill the Issue form when jumping from a WO
@@ -327,7 +327,7 @@ async function boot(_sb, user){
     installConnectivityWatch();
     await ensureProfile();
     if(profile && profile.is_active===false){ toast('Your account is not active yet. Ask the Admin to approve it under Users.'); setTimeout(async()=>{ await sb.auth.signOut(); location.reload(); }, 1800); return; }
-    await Promise.all([loadSettings(), loadLabourItems(), loadInventory(), loadCustomers(), loadSuppliers(), loadProfiles(), loadWmiSummary(), loadDarMeasItems()]);
+    await Promise.all([loadSettings(), loadLabourItems(), loadInventory(), loadCustomers(), loadSuppliers(), loadProfiles(), loadWmiSummary(), loadDarMeasItems(), loadRrscMasters()]);
     document.getElementById('who').textContent = (profile.full_name||profile.email) + ' — ' + (_roleSet().join(', ')||profile.role);
     setupPreviewRoleSelect();
     await goView('dashboard');
@@ -649,6 +649,7 @@ async function createWorkOrderDb(d){
     quote_validity_days: parseInt(settings.default_quote_validity_days)||30,
     quote_status:'Draft', quote_revision_no:0, warranty_against_wo:d.warranty_against_wo||null
   };
+  if(d.rrsc) Object.assign(payload, d.rrsc);   // RRSC identity + commercial (sql/54-56)
   const {data, error} = await sb.from('work_orders').insert(payload).select().single();
   if(error){ toast(error.code==='23505' ? 'That Work Order number already exists — please use a different one.' : 'Could not create work order: '+error.message); return null; }
   return data;
@@ -1222,16 +1223,17 @@ function setRegisterFilter(f){ state.registerFilter=f; render(); }
 function filterWoTable(){
   const q=(document.getElementById('woSearch')?.value||'').trim().toLowerCase();
   const c=(document.getElementById('woCustomer')?.value||'').toLowerCase();
+  const fl=!!(document.getElementById('woFlagOnly')||{}).checked;
   const rows=document.querySelectorAll('#woRegTable tbody tr');
   let shown=0;
   rows.forEach(tr=>{
     const sd=tr.getAttribute('data-s')||''; const cu=tr.getAttribute('data-cust')||'';
-    const ok=(!q||sd.includes(q)) && (!c||cu===c);
+    const ok=(!q||sd.includes(q)) && (!c||cu===c) && (!fl||tr.getAttribute('data-flag')==='1');
     tr.style.display=ok?'':'none'; if(ok) shown++;
   });
   const cnt=document.getElementById('woCount'); if(cnt) cnt.textContent='Showing '+shown+' of '+rows.length;
 }
-function clearWoFilter(){ const s=document.getElementById('woSearch'); const c=document.getElementById('woCustomer'); if(s)s.value=''; if(c)c.value=''; filterWoTable(); }
+function clearWoFilter(){ const s=document.getElementById('woSearch'); const c=document.getElementById('woCustomer'); const fl=document.getElementById('woFlagOnly'); if(s)s.value=''; if(c)c.value=''; if(fl)fl.checked=false; filterWoTable(); }
 async function goReg(f){ state.registerFilter=f; state.view='register'; state.woId=null; render(); }
 
 function toggleNav(g){ state.navOpen[g]=!state.navOpen[g]; render(); }
@@ -1249,7 +1251,7 @@ function render(){
     ${repOpen?`<button class="nav-sub ${A(state.view==='leadtime')}" onclick="goView('leadtime')">Lead Time</button>
     <button class="nav-sub ${A(state.view==='production')}" onclick="goView('production')">Production Summary</button>`:''}
     ${canInventory()?`<button class="${A(state.view==='inventory')}" onclick="goView('inventory')">Inventory</button>`:''}
-    ${(canManageSettings()||canMasterData())?`<button class="${A(state.view==='settings')}" onclick="goView('settings')">Settings</button>`:''}
+    ${(canManageSettings()||canMasterData()||canManageIdentity())?`<button class="${A(state.view==='settings')}" onclick="goView('settings')">Settings</button>`:''}
     <div class="nav-group ${helpOpen?'open':''}" onclick="toggleNav('help')"><span class="nav-caret">${helpOpen?'▾':'▸'}</span> Help</div>
     ${helpOpen?`<button class="nav-sub ${A(state.view==='help')}" onclick="goView('help')">Help &amp; Guide</button>`:''}`;
   const main=document.getElementById('main');
@@ -1268,6 +1270,7 @@ function render(){
 
 function isSalesWO(wo){ return wo && ['NEW CYLINDER','REMAN CYLINDER','PARTS','SCRAP'].includes(wo.wo_type); }
 function filteredWorkOrders(filter){
+  const workOrders = scopedWorkOrders();   // workshop switch (RRSC)
   switch(filter){
     // Status tabs are status-only: every job type appears (standard, warranty,
     // internal, fabrication and sales). The type tabs below are the type views.
@@ -1286,19 +1289,20 @@ function filteredWorkOrders(filter){
 function formRowsHTML(list, includeCompletedCols){
   return list.map(w=>{
     const age = w.date_received ? daysBetween(w.date_received, nowISO()) : null;
-    const _sblob = ((w.wo_number||'')+' '+(w.customer||'')+' '+(w.description||'')+' '+(w.component||'')+' '+(w.serial_no||'')+' '+(w.unit||'')+' '+(w.part_number||'')+' '+(w.quotation_no||'')+' '+(w.po_number||'')).toLowerCase().replace(/"/g,'');
+    const _sblob = ((w.wo_number||'')+' '+(w.customer||'')+' '+(w.description||'')+' '+(w.component||'')+' '+(w.serial_no||'')+' '+(w.unit||'')+' '+(w.part_number||'')+' '+(w.quotation_no||'')+' '+(w.po_number||'')+' '+(w.oem_part_no||'')+' '+(w.product_sn||'')+' '+(w.machine_sn||'')+' '+(w.fleet_no||'')).toLowerCase().replace(/"/g,'');
     const _tShort={'STANDARD':'Standard','WARRANTY':'Warranty','INTERNAL':'Internal','FABRICATION':'Fabrication',
       'NEW CYLINDER':'Sale · New','REMAN CYLINDER':'Sale · Reman','PARTS':'Sale · Parts','SCRAP':'Sale · Scrap'}[w.wo_type]||w.wo_type||'—';
     const _tCls=isSalesWO(w)?'b-gold':(w.wo_type==='FABRICATION'?'b-blue':(w.wo_type==='STANDARD'?'b-green':'b-grey'));
-    return `<tr data-s="${esc(_sblob)}" data-cust="${esc((w.customer||'').toLowerCase().replace(/"/g,''))}">
+    return `<tr data-s="${esc(_sblob)}" data-cust="${esc((w.customer||'').toLowerCase().replace(/"/g,''))}" data-flag="${w.destination_changed?'1':''}">
       <td><button class="link" onclick="openWo(${w.id})">${esc(w.wo_number)}</button>${w.no_core?' <span class="badge b-grey" title="No core or material received">NO CORE</span>':''}</td>
       <td><span class="badge ${_tCls}">${esc(_tShort)}</span></td>
+      <td style="white-space:nowrap">${rrscPill(w)}</td>
       <td>${esc(w.description||'—')}</td>
       <td>${fmtDate(w.date_received)}</td>
       <td>${esc(w.customer||'—')}</td>
       <td>${esc(w.unit||'—')}</td>
       <td>${esc(w.component||'—')}</td>
-      <td>${esc(w.part_number||'—')}</td>
+      <td>${esc(w.oem_part_no||w.part_number||'—')}</td>
       <td>${esc(w.material_no||'—')}</td>
       <td>${esc(w.rfq_no||'—')}</td>
       <td>${fmtDate(w.date_disassembly)}</td>
@@ -1414,22 +1418,23 @@ function renderDashboardHTML(){
   <div class="page-header">
     <div><h2 class="page">Command Center Dashboard</h2><div class="sub">Live data — every in-progress job (repair, fabrication and sales).</div></div>
     <div class="btn-row">
+      ${workshopSwitchHTML()}
       <button class="btn ghost sm" onclick="exportRegisterToExcel('INPROGRESS')">Export</button>
     </div>
   </div>
   ${renderQuickActionsHTML()}
   <div class="kpi-row">
-    <div class="kpi k-orange"><div class="num">${workOrders.length}</div><div class="lbl">Total Work Orders</div></div>
+    <div class="kpi k-orange"><div class="num">${scopedWorkOrders().length}</div><div class="lbl">Total Work Orders</div></div>
     <div class="kpi k-blue"><div class="num">${count('INPROGRESS')}</div><div class="lbl">In Progress</div></div>
     <div class="kpi k-gold"><div class="num">${count('ONHOLD')}</div><div class="lbl">On Hold</div></div>
     <div class="kpi k-green"><div class="num">${count('COMPLETED')}</div><div class="lbl">Completed</div></div>
-    <div class="kpi k-red"><div class="num">${workOrders.filter(w=>w.quote_status==='PendingODApproval').length}</div><div class="lbl">Pending OD Approval</div></div>
+    <div class="kpi k-red"><div class="num">${scopedWorkOrders().filter(w=>w.quote_status==='PendingODApproval').length}</div><div class="lbl">Pending OD Approval</div></div>
   </div>
   <div class="card">
     <div class="card-title">In-Progress Work Orders</div>
     ${inProgress.length===0? '<div class="empty">Nothing in progress. Start a job in Repair Process ▸ Receiving.</div>' : `
     <div class="table-wrap"><table>
-      <thead><tr><th>WO #</th><th>Type</th><th>Description</th><th>Date Recv'd</th><th>Customer</th><th>Unit</th><th>Component</th><th>Part No.</th><th>Material No.</th><th>RFQ #</th><th>Disassembly</th><th>Inspection</th><th>DAR Rec'd</th><th>Quotation No.</th><th>Date Quoted</th><th>Quoted Amount</th><th>PO #</th><th>PO Date</th><th>Job In Progress</th><th>Comments</th></tr></thead>
+      <thead><tr><th>WO #</th><th>Type</th><th>Work → Destination</th><th>Description</th><th>Date Recv'd</th><th>Customer</th><th>Unit</th><th>Component</th><th>Part No.</th><th>Material No.</th><th>RFQ #</th><th>Disassembly</th><th>Inspection</th><th>DAR Rec'd</th><th>Quotation No.</th><th>Date Quoted</th><th>Quoted Amount</th><th>PO #</th><th>PO Date</th><th>Job In Progress</th><th>Comments</th></tr></thead>
       <tbody>${formRowsHTML(inProgress,false)}</tbody>
     </table></div>`}
   </div>`;
@@ -1445,13 +1450,15 @@ function renderRegisterHTML(){
   <div class="page-header">
     <div><h2 class="page">WIP Register</h2><div class="sub">One register, many views — every row below is the same work_orders table, just filtered.</div></div>
     <div class="btn-row">
+      ${workshopSwitchHTML()}
       <button class="btn ghost sm" onclick="exportRegisterToExcel('${f}')">Export this view</button>
     </div>
   </div>
   <div class="tabs">${tabs.map(([k,l])=>`<button class="${f===k?'active':''}" onclick="setRegisterFilter('${k}')">${esc(l)} (${filteredWorkOrders(k).length})</button>`).join('')}</div>
   ${list.length? `<div class="filter-bar" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0 4px">
-    <input id="woSearch" type="text" placeholder="Search WO #, customer, description, serial, PO…" oninput="filterWoTable()" style="flex:1;min-width:240px;padding:7px 10px;border:1px solid var(--line,#ccc);border-radius:6px">
+    <input id="woSearch" type="text" placeholder="Search WO #, customer, description, serial, OEM part no, PO…" oninput="filterWoTable()" style="flex:1;min-width:240px;padding:7px 10px;border:1px solid var(--line,#ccc);border-radius:6px">
     <select id="woCustomer" onchange="filterWoTable()" style="padding:7px 10px;border-radius:6px"><option value="">All customers</option>${custs.map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('')}</select>
+    ${rrscRegisterFiltersHTML()}
     <button class="btn ghost sm" onclick="clearWoFilter()">Clear</button>
     <span id="woCount" class="sub"></span>
   </div>`:''}
@@ -1459,7 +1466,7 @@ function renderRegisterHTML(){
     ${f==='PENDINGDEL' ? renderPendingDeliveryTable(list) :
       (list.length===0? '<div class="empty">No work orders in this view.</div>' : `
     <div class="table-wrap"><table id="woRegTable">
-      <thead><tr><th>WO #</th><th>Type</th><th>Description</th><th>Date Recv'd</th><th>Customer</th><th>Unit</th><th>Component</th><th>Part No.</th><th>Material No.</th><th>RFQ #</th><th>Disassembly</th><th>Inspection</th><th>DAR Rec'd</th><th>Quotation No.</th><th>Date Quoted</th><th>Quoted Amount</th><th>PO #</th><th>PO Date</th><th>Job In Progress</th>
+      <thead><tr><th>WO #</th><th>Type</th><th>Work → Destination</th><th>Description</th><th>Date Recv'd</th><th>Customer</th><th>Unit</th><th>Component</th><th>Part No.</th><th>Material No.</th><th>RFQ #</th><th>Disassembly</th><th>Inspection</th><th>DAR Rec'd</th><th>Quotation No.</th><th>Date Quoted</th><th>Quoted Amount</th><th>PO #</th><th>PO Date</th><th>Job In Progress</th>
       ${isCompleted? '<th>Invoice Date</th><th>Invoice No.</th><th>Invoice Amount</th><th>Production Cost</th><th>Margin</th>':''}
       <th>Comments</th></tr></thead>
       <tbody>${formRowsHTML(list, isCompleted)}</tbody>
@@ -1517,11 +1524,13 @@ function showNewWoModal(prefill){
       <div class="field"><label>Date received</label><input id="nwDateRecv" type="date" value="${prefill&&prefill.date_received?prefill.date_received:todayISO()}"></div>
       <div class="field"><label>Quantity</label><input id="nwQty" type="number" min="1" value="${prefill&&prefill.quantity?prefill.quantity:1}"></div>
     </div>
+    ${rrscNewWoHTML(prefill)}
     ${customersDatalist()}
     <div class="btn-row"><button class="btn" id="nwCreate">Create Work Order</button><button class="btn ghost" id="nwCancel">Cancel</button></div>
   </div>`;
   document.body.appendChild(backdrop);
   if(prefill && prefill.wo_type){ backdrop.querySelector('#nwType').value=prefill.wo_type; }
+  rrscNewWoInit(backdrop);
   backdrop.querySelector('#nwCancel').onclick=()=>backdrop.remove();
   backdrop.querySelector('#nwCreate').onclick=async ()=>{
     const d = {
@@ -1543,6 +1552,7 @@ function showNewWoModal(prefill){
     };
     if(!d.wo_number){ toast('Please enter the Work Order Number first.'); backdrop.querySelector('#nwWoNo').focus(); return; }
     if(d.wo_type==='STANDARD' && !d.customer){ toast('Customer is required for a standard job.'); return; }
+    if(!rrscNewWoCollect(d, prefill)) return;
     if(prefill){
       d.crf_id=prefill.crf_id; d.crf_no=prefill.crf_no; d.crf_na=false;
       d.no_core = prefill.record_type==='NOCORE';
@@ -1675,7 +1685,8 @@ function renderWoDetailHTML(){
   <div class="page-header">
     <div><h2 class="page">${esc(wo.wo_number)} ${quoteBadge(wo.quote_status)} ${woBadge(wo.wo_status)} ${(function(){const s=materialsIssuedStatus(wo);return s==='DONE'?'<span class="badge b-green" title="materials imported">MAT DONE</span>':s==='PENDING'?'<span class="badge b-gold" title="built before import">MAT PENDING</span>':s==='N/A'?'<span class="badge b-grey">MAT N/A</span>':'';})()} <span class="sub" style="display:inline">R${wo.quote_revision_no}</span></h2>
       <div class="sub">${esc(wo.customer||'No customer')} — ${esc(wo.description||'No description')} · ${wo.no_core?'raised':'received'} ${fmtDate(wo.date_received)} &middot; Job Order ${esc(wo.crf_no||'-')} &middot; Serial ${esc(wo.serial_no||wo.wo_number)}${wo.quantity&&wo.quantity>1?' &middot; Qty '+wo.quantity:''}</div>
-      ${wo.no_core?`<div style="background:#fdecea;border:1px solid #f5c2bd;color:#a3271b;font-weight:800;letter-spacing:.5px;padding:7px 12px;border-radius:6px;margin-top:8px;display:inline-block">NO CORE OR MATERIAL RECEIVED${wo.no_core_reason?` <span style="font-weight:400;letter-spacing:0">— ${esc(wo.no_core_reason)}</span>`:''}</div>`:''}</div>
+      ${wo.no_core?`<div style="background:#fdecea;border:1px solid #f5c2bd;color:#a3271b;font-weight:800;letter-spacing:.5px;padding:7px 12px;border-radius:6px;margin-top:8px;display:inline-block">NO CORE OR MATERIAL RECEIVED${wo.no_core_reason?` <span style="font-weight:400;letter-spacing:0">— ${esc(wo.no_core_reason)}</span>`:''}</div>`:''}
+      ${rrscWoHeaderHTML(wo)}</div>
     <div class="btn-row"><button class="btn ghost sm" onclick="goView('register')">&larr; Back to register</button><button class="btn ghost sm" onclick="showDarModal(${wo.id})">Open DAR</button>${actions}</div>
   </div>
   <div class="tabs">${tabs.map(([k,l])=>`<button class="${state.tab===k?'active':''}" onclick="setTab('${k}')">${esc(l)}</button>`).join('')}</div>
@@ -2458,7 +2469,7 @@ function renderHelpHTML(){
 }
 function renderSettingsHTML(){
   const isAdmin=canManageSettings();
-  if(!isAdmin && !canMasterData()){
+  if(!isAdmin && !canMasterData() && !canManageIdentity()){
     return `<div class="card"><div class="empty">Settings are Admin-only. ${profile.role==='Admin'? 'Turn off "Preview as" to edit.' : 'Ask an Admin to change these.'}</div></div>`;
   }
   const itemRows = labourItems.map(i=>`<tr>
@@ -2529,14 +2540,15 @@ function renderSettingsHTML(){
       <div class="note" style="margin-top:8px;">The printed form has fixed slots (Gland 3, Piston 2, Bolts 4). Items beyond the slots still save and print inside Others/Comments. Extra one-off items can also be added on a single DAR without changing these defaults.</div></div>`;
   const sections = { company:companyCard, labour:labourCard, users:usersCard, perms:permCard, customers:custCard, suppliers:supCard, darmeas:measCard };
   const adminTabs=[['company','Company Profile'],['labour','Labour Items'],['darmeas','DAR Measurements'],['perms','Repair Permissions'],['users','Users & Access']];
-  const dataTabs=[['customers','Customers'],['suppliers','Suppliers']];
-  const stabs = isAdmin ? adminTabs.concat(dataTabs) : dataTabs;
+  const dataTabs=canMasterData()?[['customers','Customers'],['suppliers','Suppliers']]:[];
+  const idTabs=canManageIdentity()?[['identity','Unit Identity']]:[];
+  const stabs = isAdmin ? adminTabs.concat([['workshops','Workshops']], idTabs, dataTabs) : idTabs.concat(dataTabs);
   const allowed = stabs.map(t=>t[0]);
-  const curTab = allowed.includes(stab) ? stab : (isAdmin?'company':'customers');
+  const curTab = allowed.includes(stab) ? stab : (allowed[0]||'customers');
   return `
   <div class="page-header"><div><h2 class="page">Settings</h2><div class="sub">${isAdmin?'Company defaults, labour rates, permissions, users, and master data (customers &amp; suppliers).':'Maintain customers &amp; suppliers.'}</div></div></div>
   <div class="tabs">${stabs.map(([k,l])=>`<button class="${curTab===k?'active':''}" onclick="setSettingsTab('${k}')">${esc(l)}</button>`).join('')}</div>
-  ${sections[curTab]||sections[allowed[0]]}`;
+  ${curTab==='identity'?renderIdentityTab():curTab==='workshops'?renderWorkshopsTab():(sections[curTab]||sections[allowed[0]]||'')}`;
 }
 
 /* ---- Settings tabs: Customers & Suppliers (master data) ---- */
@@ -3422,11 +3434,13 @@ async function exportRegisterToExcel(filter){
   const headers = ['WO #','Description',"Date Recv'd",'Customer','Unit','Component','Part No.','Material No.','RFQ #','Disassembly','Inspection',"DAR Rec'd",'Quotation No.','Date Quoted','Quoted Amount','PO #','PO Date','Job In Progress'];
   if(isCompleted) headers.push('Invoice Date','Invoice No.','Invoice Amount','Production Cost','Margin');
   headers.push('Comments');
+  if(rrsc.ready) headers.push(...RRSC_EXPORT_HEADERS);
   styleHeaderRow(ws.addRow(headers));
   list.forEach(w=>{
     const row=[w.wo_number,w.description,w.date_received,w.customer,w.unit,w.component,w.part_number,w.material_no,w.rfq_no,w.date_disassembly,w.date_inspection,w.date_dar_received,w.quotation_no,w.date_quoted,w.quoted_amount,w.po_number,w.po_date,jobProgressLadder(w)];
     if(isCompleted) row.push(w.invoice_date,w.invoice_no,w.invoice_amount,w.production_cost,(w.invoice_amount!=null&&w.production_cost!=null)?(w.invoice_amount-w.production_cost):null);
     row.push(w.comments);
+    if(rrsc.ready) row.push(...rrscExportCells(w));
     ws.addRow(row);
   });
   setColumnWidths(ws, 18); borderAllUsed(ws);
@@ -4686,6 +4700,7 @@ function showEditWoModal(id){
       part_number:g('ewPartNo'), material_no:g('ewMatNo'), rfq_no:g('ewRfq'), serial_no:g('ewSerial'),
       model:g('ewModel'), contact:g('ewContact'), quantity:parseInt(g('ewQty'))||1,
       date_received:g('ewDateRecv'), scope_of_repair:g('ewScope') };
+    if(rrsc.ready && rrscNorm(patch.serial_no)!==(wo.product_sn||null)) patch.product_sn=rrscNorm(patch.serial_no);
     await updateWoDb(id, patch); backdrop.remove(); toast('Work Order updated.');
   };
 }

@@ -224,6 +224,7 @@ input,select,textarea{background:var(--panel2)!important;color:var(--ink)!import
 /* --- status badge colors --- */
 .badge.b-green{background:#e4f5ea;color:#1e7a45;}
 .badge.b-gold{background:#fbf0dc;color:#8a5a12;}
+.badge.b-red{background:#fdecea;color:#a3271b;}
 .badge.b-blue{background:#e7f0fb;color:#1d6fd0;}
 .badge.b-grey{background:#eef0f3;color:#4a5563;}
 /* --- KPI number colors --- */

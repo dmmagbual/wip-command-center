@@ -10,3 +10,9 @@ Neon already provides `auth.uid()` (uuid) and the `authenticated` role, so the p
 - F locks `inv_counters` (voucher numbering) so only the numbering functions can change it.
 
 From your PC: `.\tools\neon.ps1 neon\A.sql neon\B.sql …` (needs `npx neonctl auth` once). The connection string is fetched on the fly and never printed.
+
+## RRSC Phase 1 (after A to F)
+
+`.\tools\neon.ps1 sql\54_workshops_billing_entities.sql sql\55_identity.sql sql\56_work_type_destination_owner.sql sql\57_fix_complete_to_stock_rounding.sql sql\58_fix_wo_guard_missing_columns.sql`
+
+New tables get their grants inside each file, so no change to E is needed.

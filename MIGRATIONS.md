@@ -90,3 +90,17 @@ opening stock. The order matters: 35 must precede 36–39, and 39 must precede 4
 
 > Note (2026-07-21): the Flat-Rate Register UI was removed — Part 3 fees are typed
 > directly. The `flat_rates` table and its seed remain in the DB; harmless, unused.
+
+## 6 — RRSC integration, Phase 1 (Dec 2026)
+
+Run after the Neon setup (A to F), in order. Each file is safe to re-run.
+
+| # | File | What it does |
+|---|---|---|
+| 54 | `54_workshops_billing_entities.sql` | Workshops (Port Moresby active, Lae inactive) and billing entities (Akaliko PNG LTD). Every WO carries both; the billing entity always follows the workshop. |
+| 55 | `55_identity.sql` | Product group › product › type, machine brand › type › model, drawings. WO gets drawing, OEM part no (snapshot from the drawing), machine model, product type, machine/product serials, fleet no, hours, work scope, prior WO. Serials and part numbers are normalised. |
+| 56 | `56_work_type_destination_owner.sql` | Work type (New, Reman, Repair, Core, Exchange, Component, Warranty, Scrap), planned vs current destination, owner set by the database. `wo_type_rules` holds the allowed combinations. Planned destination and work type are fixed once the WO is opened (Admin correction only, audited). |
+| 57 | `57_fix_complete_to_stock_rounding.sql` | Complete to Stock posted qty × rounded unit cost, losing cents (PGK 1,000.00 for 3 units went in as 999.99). Now posts the full cost. |
+| 58 | `58_fix_wo_guard_missing_columns.sql` | **Fixes a live bug.** The WO guard read six columns that don't exist on `work_orders`, so every WO update by a non-Admin failed with `record "new" has no field "delivery_address"`. Also guards the new identity fields with the Work Order permission. |
+
+The app (`rrsc.js`) checks for these tables at sign-in. Until 54 to 56 are run it shows the old screens.
