@@ -16,3 +16,5 @@ From your PC: `.\tools\neon.ps1 neon\A.sql neon\B.sql …` (needs `npx neonctl a
 `.\tools\neon.ps1 sql\54_workshops_billing_entities.sql sql\55_identity.sql sql\56_work_type_destination_owner.sql sql\57_fix_complete_to_stock_rounding.sql sql\58_fix_wo_guard_missing_columns.sql`
 
 New tables get their grants inside each file, so no change to E is needed.
+
+Then `sql\59_erp_history.sql`. After each run: Neon console ▸ Data API ▸ **Refresh schema cache**.
