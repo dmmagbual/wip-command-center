@@ -6,7 +6,7 @@
 <title>Akaliko WIP Command Center</title>
 <link rel="icon" type="image/png" href="favicon.png?v=20260721f">
 <link rel="stylesheet" href="styles.css?v=20260721f">
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="neon-client.js?v=20261221a"></script>
 <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 <style>
@@ -22,6 +22,8 @@
   #loginView button{width:100%;margin-top:18px;padding:11px;border:none;border-radius:8px;background:#ff7a1a;color:#111;font-weight:700;cursor:pointer;}
   #loginView button:hover{background:#ffa257;}
   #loginView .err{display:none;margin-top:12px;background:#3a1a1c;color:#ef6a72;padding:9px 11px;border-radius:8px;font-size:13px;}
+  #loginView .info{display:none;margin-top:12px;background:#1b2b1e;color:#8fd19e;padding:9px 11px;border-radius:8px;font-size:13px;}
+  #loginView .mode-toggle{display:block;margin-top:12px;font-size:12px;color:#ffa257;text-align:center;text-decoration:none;}
   #loginView .cpr{color:#6d7d8f;font-size:10px;line-height:1.5;margin-top:16px;border-top:1px solid #2b333d;padding-top:12px;}
   .acting-as{display:flex;align-items:center;gap:10px;}
   .who{font-size:12px;opacity:.85;}
@@ -41,6 +43,8 @@
     <label>Password</label><input id="password" type="password" placeholder="your password">
     <button id="loginBtn">Sign In</button>
     <div id="loginErr" class="err"></div>
+    <div id="loginInfo" class="info"></div>
+    <a id="modeToggle" class="mode-toggle" href="#">New here? Create an account</a>
     <div class="cpr">Designed and developed by Danilo M. Magbual. All rights reserved. This software is proprietary; it may not be copied, distributed, or installed without the author's prior written permission.</div>
   </div>
 </div>
@@ -67,26 +71,55 @@
   </div>
 </div>
 <div id="toast" class="toast"></div>
-<script src="wip-app.js?v=20260721f"></script>
+<script src="wip-app.js?v=20261221a"></script>
 <script>
-  const SUPABASE_URL = "https://itjqfyopnlklgowbovjf.supabase.co";
-  const SUPABASE_KEY = "sb_publishable_8VgtVcd8Lp7JWRHm4qT9cQ_NkQ45N_Z";
-  const sbClient = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+  // Neon: Better Auth for sign-in, Data API for tables and functions.
+  // Both addresses are public by design; access is enforced by the database's row-level security.
+  const NEON_AUTH_URL = "https://ep-divine-recipe-biq8bbij.neonauth.c-5.ap-southeast-1.aws.neon.tech/neondb/auth";
+  const NEON_DATA_URL = "https://ep-divine-recipe-biq8bbij.apirest.c-5.ap-southeast-1.aws.neon.tech/neondb/rest/v1";
+  const sbClient = NeonJS.createClient({
+    auth: { adapter: NeonJS.SupabaseAuthAdapter(), url: NEON_AUTH_URL },
+    dataApi: { url: NEON_DATA_URL },
+  });
+  window.NEON_AUTH_URL = NEON_AUTH_URL;
   const loginView = document.getElementById('loginView');
   const appView   = document.getElementById('app');
+  const errBox  = document.getElementById('loginErr');
+  const infoBox = document.getElementById('loginInfo');
+  let signUpMode = false;
+  function say(box, msg){ errBox.style.display='none'; infoBox.style.display='none'; if(box){ box.textContent=msg; box.style.display='block'; } }
   function showApp(user){ loginView.classList.add('hidden'); appView.classList.remove('hidden'); window.WIP.boot(sbClient, user); }
+  function setMode(up){
+    signUpMode = up; say(null);
+    document.getElementById('loginBtn').textContent = up ? 'Create account' : 'Sign In';
+    document.getElementById('modeToggle').textContent = up ? 'Already have an account? Sign in' : 'New here? Create an account';
+    document.getElementById('password').placeholder = up ? 'choose a password (8+ characters)' : 'your password';
+  }
   async function doLogin(){
     const email=document.getElementById('email').value.trim();
     const password=document.getElementById('password').value;
-    const err=document.getElementById('loginErr'); err.style.display='none';
-    const {data,error}=await sbClient.auth.signInWithPassword({email,password});
-    if(error){ err.textContent=error.message; err.style.display='block'; return; }
-    showApp(data.user);
+    if(!email || !password) return say(errBox, 'Enter your email and password.');
+    const btn=document.getElementById('loginBtn'); btn.disabled=true;
+    try{
+      if(signUpMode){
+        if(password.length<8) return say(errBox, 'Password must be at least 8 characters.');
+        const {data,error}=await sbClient.auth.signUp({email,password});
+        if(error) return say(errBox, error.message);
+        const user = data && (data.user || (data.session && data.session.user));
+        if(user){ showApp(user); return; }
+        setMode(false); say(infoBox, 'Account created. Sign in with your new password.');
+        return;
+      }
+      const {data,error}=await sbClient.auth.signInWithPassword({email,password});
+      if(error) return say(errBox, error.message);
+      showApp(data.user || (data.session && data.session.user));
+    } finally { btn.disabled=false; }
   }
   document.getElementById('loginBtn').addEventListener('click', doLogin);
   document.getElementById('password').addEventListener('keydown', e=>{ if(e.key==='Enter') doLogin(); });
+  document.getElementById('modeToggle').addEventListener('click', e=>{ e.preventDefault(); setMode(!signUpMode); });
   document.getElementById('signoutBtn').addEventListener('click', async ()=>{ await sbClient.auth.signOut(); location.reload(); });
-  window.addEventListener('load', async ()=>{ const {data}=await sbClient.auth.getSession(); if(data.session) showApp(data.session.user); });
+  window.addEventListener('load', async ()=>{ const {data}=await sbClient.auth.getSession(); if(data && data.session) showApp(data.session.user); });
 </script>
 </body>
 </html>

@@ -164,37 +164,47 @@ function changePassword(){
     backdrop.remove(); toast('Password updated. Use it next time you sign in.');
   };
 }
-/* ===================== Files: Supabase Storage ==============================
+/* ===================== Files: Neon Object Storage ===========================
    Files live in the private 'wo-files' bucket; the database row keeps only a
-   short path. Older records still hold base64 in data_url, so every read falls
-   back to that until the go-live reset clears them.                        */
+   short path. The browser never holds storage keys: /api/files (a Netlify
+   function) checks the signed-in user is active, then returns short-lived
+   upload/download links. Older records may still hold base64 in data_url.   */
 const FILE_BUCKET='wo-files';
+async function _filesApi(body){
+  const {data}=await sb.auth.getSession();
+  const token=data && data.session && data.session.access_token;
+  if(!token) throw new Error('Not signed in');
+  const r=await fetch('/api/files',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(body)});
+  let j={}; try{ j=await r.json(); }catch(e){}
+  if(!r.ok) throw new Error(j.error||('File service error '+r.status));
+  return j;
+}
 async function uploadFile(file, pathPrefix){
   const safe=(file.name||'file').replace(/[^\w.\-]+/g,'_').slice(-80);
   const path=`${pathPrefix}/${Date.now()}-${Math.random().toString(36).slice(2,8)}-${safe}`;
-  const {error}=await sb.storage.from(FILE_BUCKET).upload(path, file, {cacheControl:'3600', upsert:false});
-  if(error){ toast('Upload failed: '+error.message); return null; }
-  return path;
+  try{
+    const {url,headers}=await _filesApi({op:'upload', path, contentType:file.type||'application/octet-stream', size:file.size});
+    const put=await fetch(url,{method:'PUT',headers:headers||{},body:file});
+    if(!put.ok) throw new Error('storage returned '+put.status);
+    return path;
+  }catch(e){ toast('Upload failed: '+e.message); return null; }
 }
 // Blobs (e.g. a resized DAR photo) rather than a File from an <input>
 async function uploadBlob(blob, pathPrefix, name){
   const f=new File([blob], name||'image.jpg', {type:blob.type||'image/jpeg'});
   return uploadFile(f, pathPrefix);
 }
-async function signedUrl(path, secs=3600){
-  if(!path) return null;
-  const {data,error}=await sb.storage.from(FILE_BUCKET).createSignedUrl(path, secs);
-  if(error){ console.error('[storage]', error); return null; }
-  return data && data.signedUrl;
-}
 // One round-trip for a whole gallery instead of one per image
 async function signedUrlMap(paths, secs=3600){
-  const out={}; const list=[...new Set((paths||[]).filter(Boolean))];
-  if(!list.length) return out;
-  const {data,error}=await sb.storage.from(FILE_BUCKET).createSignedUrls(list, secs);
-  if(error){ console.error('[storage]', error); return out; }
-  (data||[]).forEach(d=>{ if(d && d.path && d.signedUrl) out[d.path]=d.signedUrl; });
-  return out;
+  const list=[...new Set((paths||[]).filter(Boolean))];
+  if(!list.length) return {};
+  try{ const {urls}=await _filesApi({op:'download', paths:list, expiresIn:secs}); return urls||{}; }
+  catch(e){ console.error('[storage]', e); return {}; }
+}
+async function signedUrl(path, secs=3600){
+  if(!path) return null;
+  const m=await signedUrlMap([path], secs);
+  return m[path]||null;
 }
 // Works for both new (storage_path) and legacy (data_url) records
 async function fileUrlFor(row){
@@ -215,9 +225,10 @@ async function attachPhotoUrls(rows){
 async function photoBase64(row){
   try{
     if(row.storage_path){
-      const {data,error}=await sb.storage.from(FILE_BUCKET).download(row.storage_path);
-      if(error||!data) return null;
-      const buf=await data.arrayBuffer(); let bin='';
+      const u=await signedUrl(row.storage_path, 300);
+      if(!u) return null;
+      const resp=await fetch(u); if(!resp.ok) return null;
+      const buf=await resp.arrayBuffer(); let bin='';
       const bytes=new Uint8Array(buf);
       for(let i=0;i<bytes.length;i++) bin+=String.fromCharCode(bytes[i]);
       const ext=(row.storage_path.split('.').pop()||'jpg').toLowerCase();
@@ -315,7 +326,7 @@ async function boot(_sb, user){
   try{
     installConnectivityWatch();
     await ensureProfile();
-    if(profile && profile.is_active===false){ toast('Your account has been deactivated. Contact the Admin.'); setTimeout(async()=>{ await sb.auth.signOut(); location.reload(); }, 1800); return; }
+    if(profile && profile.is_active===false){ toast('Your account is not active yet. Ask the Admin to approve it under Users.'); setTimeout(async()=>{ await sb.auth.signOut(); location.reload(); }, 1800); return; }
     await Promise.all([loadSettings(), loadLabourItems(), loadInventory(), loadCustomers(), loadSuppliers(), loadProfiles(), loadWmiSummary(), loadDarMeasItems()]);
     document.getElementById('who').textContent = (profile.full_name||profile.email) + ' — ' + (_roleSet().join(', ')||profile.role);
     setupPreviewRoleSelect();
@@ -1401,7 +1412,7 @@ function renderDashboardHTML(){
   const count = f => filteredWorkOrders(f).length;
   return `
   <div class="page-header">
-    <div><h2 class="page">Command Center Dashboard</h2><div class="sub">Live from Supabase — every in-progress job (repair, fabrication and sales).</div></div>
+    <div><h2 class="page">Command Center Dashboard</h2><div class="sub">Live data — every in-progress job (repair, fabrication and sales).</div></div>
     <div class="btn-row">
       <button class="btn ghost sm" onclick="exportRegisterToExcel('INPROGRESS')">Export</button>
     </div>
@@ -2494,7 +2505,7 @@ function renderSettingsHTML(){
   </tr>`).join('');
   const usersCard=`<div class="card"><div class="card-title">Users &amp; Access <span class="small-text">— set each person's role and activation</span></div>
       <div class="table-wrap"><table><thead><tr><th>Email</th><th>Name</th><th>Roles (tick all that apply)</th><th>Active</th></tr></thead><tbody>${userRows||'<tr><td colspan="4" class="note">No users yet.</td></tr>'}</tbody></table></div>
-      <div class="note" style="margin-top:8px;">To add a team member: Supabase Dashboard &#9656; Authentication &#9656; Users &#9656; <b>Add user</b> (email + a temporary password). Send them the app link + that password. They log in once (their profile appears here automatically as <i>Workshop Assistant</i>), then set their <b>Role</b> and tick <b>Active</b>. Untick Active to deactivate a user (they are signed out and blocked).</div></div>`;
+      <div class="note" style="margin-top:8px;">To add a team member: send them the app link. They choose <b>Create an account</b> on the sign-in page; their profile appears here as <i>Workshop Assistant</i>, <b>not active</b>. Tick their roles and <b>Active</b> to let them in. Untick Active to remove access.</div></div>`;
   const PERM_AREAS=[['crf','Receiving / Job Order Record'],['wo','Work Order fields'],['quote','Costing Worksheet (build)'],['approve','Quote approve/reject'],['dat','Disassembly (DAT)'],['dar','Inspection (DAR)'],['stage','Production stages'],['dispatch','Packing / Dispatch'],['parts','Parts issue (actuals)'],['invoice','Invoicing']];
   const permCfg=repairPerms();
   const permRoles=ROLES.filter(r=>r!=='Admin' && r!=='Viewer');
