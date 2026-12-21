@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>WIP Command Center — Prototype</title>
+<style>
+:root{
+  --bg:#0f1216; --panel:#171c22; --panel2:#1e242c; --line:#2b333d;
+  --ink:#e7ecf1; --muted:#8a97a6; --orange:#ff7a1a; --orange2:#ffa257;
+  --green:#3fbf6b; --red:#ef4a52; --amber:#e8b73d; --blue:#4a9bef;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:'Segoe UI',system-ui,Arial,sans-serif;font-size:14px}
+.hidden{display:none!important}
+button{font-family:inherit;cursor:pointer}
+/* ---------- Login ---------- */
+#login{min-height:100vh;display:flex;align-items:center;justify-content:center;
+  background:radial-gradient(1200px 600px at 70% -10%,#20272f 0,var(--bg) 60%)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:34px 38px;width:380px;
+  box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.brand{display:flex;align-items:center;gap:12px;margin-bottom:6px}
+.brand h1{font-size:20px;margin:0;letter-spacing:.5px}
+.brand small{color:var(--orange2);font-weight:600;letter-spacing:2px;text-transform:uppercase;font-size:10px}
+.gear{width:38px;height:38px;color:var(--orange)}
+label{display:block;font-size:12px;color:var(--muted);margin:14px 0 5px}
+input,select{width:100%;padding:10px 12px;background:var(--panel2);border:1px solid var(--line);border-radius:8px;color:var(--ink)}
+.btn{background:var(--orange);color:#111;border:none;padding:11px 16px;border-radius:8px;font-weight:700;width:100%;margin-top:20px}
+.btn:hover{background:var(--orange2)}
+.btn.sm{width:auto;padding:7px 12px;font-size:12px;margin-top:0}
+.btn.ghost{background:transparent;color:var(--orange2);border:1px solid var(--line)}
+.copyright{color:var(--muted);font-size:10.5px;line-height:1.5;margin-top:18px;border-top:1px solid var(--line);padding-top:12px}
+/* ---------- App shell ---------- */
+#app{min-height:100vh;display:flex;flex-direction:column}
+.topbar{display:flex;align-items:center;gap:16px;padding:10px 18px;background:var(--panel);border-bottom:1px solid var(--line)}
+.topbar .brand h1{font-size:16px}
+.nav{display:flex;gap:4px;margin-left:20px}
+.nav button{background:transparent;border:none;color:var(--muted);padding:8px 14px;border-radius:8px;font-weight:600}
+.nav button.active{background:var(--panel2);color:var(--orange2)}
+.spacer{flex:1}
+.rolepick{display:flex;align-items:center;gap:8px}
+.rolepick select{width:auto;padding:7px 10px;font-size:12px}
+main{flex:1;padding:20px 22px;max-width:1200px;width:100%;margin:0 auto}
+.statusbar{background:var(--panel);border-top:1px solid var(--line);color:var(--muted);font-size:10.5px;padding:7px 18px;text-align:center}
+h2.page{margin:0 0 4px;font-size:19px}
+.sub{color:var(--muted);margin:0 0 18px;font-size:13px}
+/* tiles */
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:22px}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+.tile .n{font-size:26px;font-weight:800}
+.tile .l{color:var(--muted);font-size:12px;margin-top:3px}
+.tile.o .n{color:var(--orange2)} .tile.g .n{color:var(--green)} .tile.a .n{color:var(--amber)} .tile.b .n{color:var(--blue)}
+/* table */
+table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+th,td{padding:10px 12px;text-align:left;border-bottom:1px solid var(--line);font-size:13px}
+th{background:var(--panel2);color:var(--muted);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.5px}
+tr:last-child td{border-bottom:none}
+tr.click:hover{background:#20262e;cursor:pointer}
+.right{text-align:right} .center{text-align:center}
+.badge{display:inline-block;padding:3px 9px;border-radius:20px;font-size:11px;font-weight:700}
+.b-open{background:#2b333d;color:#cfd8e2}
+.b-quoted{background:#3a2f14;color:var(--amber)}
+.b-hold{background:#3a2416;color:var(--orange2)}
+.b-repair{background:#13314a;color:var(--blue)}
+.b-ready{background:#123024;color:var(--green)}
+.b-closed{background:#1c2530;color:var(--muted)}
+.gate{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;padding:3px 8px;border-radius:6px}
+.g-lock{background:#3a1a1c;color:var(--red)} .g-open{background:#123024;color:var(--green)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:18px}
+.panel h3{margin:0 0 12px;font-size:14px;color:var(--orange2);text-transform:uppercase;letter-spacing:.5px}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.kv{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px dashed var(--line);font-size:13px}
+.kv .muted{color:var(--muted)}
+.totrow{display:flex;justify-content:space-between;padding:7px 0;font-size:14px}
+.totrow.grand{border-top:2px solid var(--orange);margin-top:8px;padding-top:12px;font-size:18px;font-weight:800}
+.grand .amt{color:var(--orange2)}
+.inp-sm{padding:6px 8px;font-size:13px}
+td input,td select{padding:6px 8px;font-size:13px}
+.mini{font-size:11px;color:var(--muted)}
+.flag{color:var(--amber);font-weight:700}
+.steps{display:flex;flex-wrap:wrap;gap:8px}
+.step{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 11px;font-size:12px;min-width:130px}
+.step .s-name{font-weight:700}
+.chk{color:var(--green)} .xchk{color:var(--red)}
+.notice{background:#26210f;border:1px solid #4a3d13;color:var(--amber);padding:10px 12px;border-radius:8px;font-size:12.5px;margin:10px 0}
+.deny{opacity:.4;pointer-events:none}
+a.link{color:var(--orange2);cursor:pointer;text-decoration:none}
+</style>
+</head>
+<body>
+
+<!-- ================= LOGIN ================= -->
+<div id="login">
+  <div class="card">
+    <div class="brand">
+      <svg class="gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+        <path d="M12 8a4 4 0 100 8 4 4 0 000-8z"/>
+        <path d="M19.4 13a1.7 1.7 0 00.3 1.9l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.9-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.9.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.9 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1A1.7 1.7 0 004.6 9a1.7 1.7 0 00-.3-1.9l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.9.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.9-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.9V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/>
+      </svg>
+      <div><small>Akaliko PNG</small><h1>WIP Command Center</h1></div>
+    </div>
+    <label>Email (username)</label>
+    <input id="li-email" value="danilo.magbual@akaliko.com.pg"/>
+    <label>Password</label>
+    <input id="li-pass" type="password" value="••••••••"/>
+    <button class="btn" onclick="login()">Sign In</button>
+    <div class="copyright">Designed and developed by Danilo M. Magbual. All rights reserved. This software is proprietary; it may not be copied, distributed, or installed without the author's prior written permission.</div>
+  </div>
+</div>
+
+<!-- ================= APP ================= -->
+<div id="app" class="hidden">
+  <div class="topbar">
+    <div class="brand">
+      <svg class="gear" style="width:26px;height:26px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 8a4 4 0 100 8 4 4 0 000-8z"/><circle cx="12" cy="12" r="10"/></svg>
+      <h1>WIP Command Center</h1>
+    </div>
+    <div class="nav" id="nav">
+      <button data-v="dash" class="active" onclick="go('dash')">WIP Register</button>
+      <button data-v="quote" onclick="go('quote')">Quote Builder</button>
+      <button data-v="admin" onclick="go('admin')">Administration</button>
+    </div>
+    <div class="spacer"></div>
+    <div class="rolepick">
+      <span class="mini">Acting role:</span>
+      <select id="role" onchange="setRole()">
+        <option value="WM">Workshop Manager</option>
+        <option value="SALES">Sales / Estimating</option>
+        <option value="WHM">Warehouse Manager</option>
+        <option value="PROC">Procurement Officer</option>
+        <option value="OPS">Operations Director</option>
+        <option value="QUAL">Quality & Inspection</option>
+        <option value="ACCT">Accounting</option>
+        <option value="ADMIN">Tenant Administrator</option>
+      </select>
+      <button class="btn sm ghost" onclick="logout()">Sign out</button>
+    </div>
+  </div>
+
+  <main id="view"></main>
+
+  <div class="statusbar">Akaliko PNG Limited &nbsp;|&nbsp; Tenant: AKALIKO-PG &nbsp;|&nbsp; Designed and developed by Danilo M. Magbual. All rights reserved. Proprietary software — unauthorized copying or installation prohibited.</div>
+</div>
+
+<script>
+/* ---------------- sample data ---------------- */
+const WOs=[
+ {wo:'BHP-0726-014',cust:'BHP Ok Tedi',core:'150mm bore hoist cylinder',status:'IN REPAIR',so:'SO-AP-000181',po:'PO ref 4471',gate1:1,gate2:1,gate3:0,gate3b:0,total:48250},
+ {wo:'NEW-0726-013',cust:'Newcrest Lihir',core:'Excavator boom cylinder',status:'QUOTED',so:null,po:null,gate1:1,gate2:0,gate3:0,gate3b:0,total:31900},
+ {wo:'HAR-0726-011',cust:'Harmony Hidden Valley',core:'Dozer tilt cylinder',status:'ON HOLD',so:null,po:null,gate1:1,gate2:0,gate3:0,gate3b:0,total:12400},
+ {wo:'STE-0626-207',cust:'Steamships Trading',core:'Crane luffing cylinder',status:'READY - AWAITING INVOICE',so:'SO-AP-000174',po:'PO 88123',gate1:1,gate2:1,gate3:1,gate3b:0,total:26750},
+ {wo:'ORO-0626-198',cust:'Oro Logging',core:'Loader lift cylinder',status:'CLOSED',so:'SO-AP-000166',po:'PO 5567',gate1:1,gate2:1,gate3:1,gate3b:1,total:19300},
+ {wo:'MRL-0726-015',cust:'Morobe Rentals',core:'Stabilizer cylinder x2',status:'OPEN',so:null,po:null,gate1:1,gate2:0,gate3:0,gate3b:0,total:0},
+];
+const badgeClass=s=>({'OPEN':'b-open','QUOTED':'b-quoted','ON HOLD':'b-hold','IN REPAIR':'b-repair','READY - AWAITING INVOICE':'b-ready','CLOSED':'b-closed'}[s]||'b-open');
+const money=n=>'K'+Number(n).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+
+const PERM={ // which acting role may edit the quote builder
+  quoteEdit:['WM','SALES'], approve1:['WM'], approve2:['OPS'], materials:['WHM'], admin:['ADMIN']
+};
+let acting='WM';
+
+/* labour + material working data for quote builder */
+let labour=[
+ {stage:'Disassembly',hrs:6,rate:180},
+ {stage:'Machining',hrs:14,rate:220},
+ {stage:'Welding',hrs:5,rate:240},
+ {stage:'Honing & Polishing',hrs:8,rate:200},
+ {stage:'Chroming',hrs:10,rate:210},
+ {stage:'Line Boring',hrs:4,rate:230},
+ {stage:'Reassembly',hrs:7,rate:180},
+ {stage:'Painting & Packing',hrs:3,rate:150},
+];
+let materials=[
+ {code:'SEAL-KIT-150',desc:'Seal kit 150mm bore',qty:1,unit:'set',sup:'Hydraparts AU',cost:2450,inv:true},
+ {code:'ROD-CHR-2000',desc:'Chrome rod 2000mm',qty:1,unit:'ea',sup:'Bosch Rexroth',cost:6800,inv:true},
+ {code:'',desc:'Custom gland bush (machined)',qty:2,unit:'ea',sup:'—',cost:0,inv:false},
+];
+let curr='PGK', gst=0.10;
+
+/* ---------------- auth ---------------- */
+function login(){document.getElementById('login').classList.add('hidden');document.getElementById('app').classList.remove('hidden');go('dash');}
+function logout(){document.getElementById('app').classList.add('hidden');document.getElementById('login').classList.remove('hidden');}
+function setRole(){acting=document.getElementById('role').value;render();}
+
+/* ---------------- routing ---------------- */
+let current='dash';
+function go(v){current=v;document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('active',b.dataset.v===v));render();}
+function render(){ if(current==='dash')viewDash(); else if(current==='quote')viewQuote(); else if(current==='admin')viewAdmin(); }
+
+/* ---------------- WIP register ---------------- */
+function viewDash(){
+  const open=WOs.filter(w=>w.status!=='CLOSED').length;
+  const quoted=WOs.filter(w=>w.status==='QUOTED'||w.status==='ON HOLD').length;
+  const repair=WOs.filter(w=>w.status==='IN REPAIR').length;
+  const inv=WOs.filter(w=>w.status==='READY - AWAITING INVOICE').length;
+  let rows=WOs.map((w,i)=>`<tr class="click" onclick="openWO(${i})">
+    <td><b>${w.wo}</b></td><td>${w.cust}</td><td>${w.core}</td>
+    <td><span class="badge ${badgeClass(w.status)}">${w.status}</span></td>
+    <td class="center">${w.gate1?'<span class="gate g-open">G1</span>':'<span class="gate g-lock">G1</span>'}
+        ${w.gate2?'<span class="gate g-open">G2</span>':'<span class="gate g-lock">G2</span>'}</td>
+    <td class="right">${w.total?money(w.total):'<span class="mini">—</span>'}</td></tr>`).join('');
+  document.getElementById('view').innerHTML=`
+   <h2 class="page">WIP Register</h2><p class="sub">Live status of every work order — nothing enters without a WO number (Gate 1).</p>
+   <div class="tiles">
+     <div class="tile o"><div class="n">${open}</div><div class="l">Open work orders</div></div>
+     <div class="tile a"><div class="n">${quoted}</div><div class="l">Quoted / on hold</div></div>
+     <div class="tile b"><div class="n">${repair}</div><div class="l">In repair</div></div>
+     <div class="tile g"><div class="n">${inv}</div><div class="l">Awaiting invoice</div></div>
+   </div>
+   <table><thead><tr><th>WO No.</th><th>Customer</th><th>Core</th><th>Status</th><th class="center">Gates</th><th class="right">Quote value</th></tr></thead>
+   <tbody>${rows}</tbody></table>
+   <p class="mini" style="margin-top:10px">Click any row to open the work order, traveler, and control gates.</p>`;
+}
+
+function openWO(i){
+  const w=WOs[i];
+  const g=(ok,label,rule)=>`<div style="margin:8px 0"><span class="gate ${ok?'g-open':'g-lock'}">${ok?'● UNLOCKED':'● LOCKED'}</span> <b>${label}</b><div class="mini">${rule}</div></div>`;
+  const stages=['Machining','Welding','Honing & Polishing','Chroming','Line Boring'];
+  let steps=stages.map((s,ix)=>{const done=w.status==='IN REPAIR'?ix<2:(w.status==='READY - AWAITING INVOICE'||w.status==='CLOSED');
+     return `<div class="step"><div class="s-name">${s}</div>
+       <div class="mini">Tech ${done?'✔':'—'} &nbsp; Lead ${done?'<span class=chk>✔</span>':'—'} &nbsp; QC ${done?'<span class=chk>✔</span>':'<span class=xchk>hold</span>'}</div></div>`}).join('');
+  const pack=['CRR','DAR','Quotation','Customer PO','SO','WO Traveler','MRS copies','QC Cert'];
+  const packDone=w.gate3?pack.length:(w.status==='IN REPAIR'?5:(w.status==='QUOTED'?3:2));
+  let packHtml=pack.map((p,ix)=>`<span style="margin-right:12px">${ix<packDone?'<span class=chk>✔</span>':'<span class=xchk>✘</span>'} ${p}</span>`).join('');
+  document.getElementById('view').innerHTML=`
+   <a class="link" onclick="go('dash')">&larr; back to WIP Register</a>
+   <h2 class="page" style="margin-top:10px">${w.wo}</h2>
+   <p class="sub">${w.cust} — ${w.core} &nbsp;·&nbsp; <span class="badge ${badgeClass(w.status)}">${w.status}</span></p>
+   <div class="row2">
+     <div class="panel"><h3>Control gates</h3>
+       ${g(w.gate1,'Gate 1 — Work Order','No WO number, no entry to workshop')}
+       ${g(w.gate2,'Gate 2 — Parts / Repair','No parts issued without WO + active Sales Order')}
+       ${g(w.gate3,'Gate 3 — Invoice','All documents in before invoice can issue')}
+       ${g(w.gate3b,'Gate 3b — Release','No invoice / signed DN, no release')}
+     </div>
+     <div class="panel"><h3>Order detail</h3>
+       <div class="kv"><span class="muted">Sales Order</span><span>${w.so||'—'}</span></div>
+       <div class="kv"><span class="muted">Customer PO</span><span>${w.po||'<span class=flag>awaiting</span>'}</span></div>
+       <div class="kv"><span class="muted">Quote value (excl GST)</span><span>${w.total?money(w.total):'—'}</span></div>
+       <div class="kv"><span class="muted">GST 10%</span><span>${w.total?money(w.total*0.1):'—'}</span></div>
+       <div class="kv"><span class="muted">Grand total</span><span>${w.total?money(w.total*1.1):'—'}</span></div>
+     </div>
+   </div>
+   <div class="panel"><h3>WO Traveler — repair stages (hold point after each)</h3><div class="steps">${steps}</div>
+     <p class="mini" style="margin-top:10px">Each stage: technician signs in/out; Section Lead checks; Quality verifies. Core cannot advance on an unsigned hold point.</p></div>
+   <div class="panel"><h3>Document pack (Gate 3 checklist)</h3><div style="font-size:13px;line-height:2">${packHtml}</div></div>`;
+}
+
+/* ---------------- Quote Builder ---------------- */
+function viewQuote(){
+  const canEdit=PERM.quoteEdit.includes(acting);
+  const denyClass=canEdit?'':'deny';
+  let lab=labour.map((l,i)=>`<tr>
+     <td>${l.stage}</td>
+     <td class="right"><input class="inp-sm right" style="width:70px" type="number" value="${l.hrs}" oninput="labour[${i}].hrs=+this.value;calc()"></td>
+     <td class="right"><input class="inp-sm right" style="width:80px" type="number" value="${l.rate}" oninput="labour[${i}].rate=+this.value;calc()"></td>
+     <td class="right" id="lt${i}">${money(l.hrs*l.rate)}</td></tr>`).join('');
+  let mat=materials.map((m,i)=>`<tr>
+     <td><input class="inp-sm" style="width:110px" value="${m.code}" placeholder="(none)" oninput="materials[${i}].code=this.value"></td>
+     <td><input class="inp-sm" style="width:180px" value="${m.desc}" oninput="materials[${i}].desc=this.value"></td>
+     <td class="right"><input class="inp-sm right" style="width:60px" type="number" value="${m.qty}" oninput="materials[${i}].qty=+this.value;calc()"></td>
+     <td>${m.unit}</td>
+     <td class="right"><input class="inp-sm right" style="width:80px" type="number" value="${m.cost}" oninput="materials[${i}].cost=+this.value;calc()"></td>
+     <td class="right" id="mt${i}">${money(m.qty*m.cost)}</td>
+     <td class="center">${m.inv?'<span class="chk">✔ yes</span>':'<span class="flag">not in inv</span>'}</td></tr>`).join('');
+  document.getElementById('view').innerHTML=`
+   <h2 class="page">Quote Builder <span class="mini">— WO NEW-0726-013 · Newcrest Lihir</span></h2>
+   <p class="sub">Estimate no. EST-AP-000212 · Draft</p>
+   ${canEdit?'':'<div class="notice">Acting as <b>'+acting+'</b> — quote editing is limited to Workshop Manager and Sales/Estimating. Switch role to edit.</div>'}
+   <div class="panel ${denyClass}"><h3>Labour</h3>
+     <table><thead><tr><th>Stage</th><th class="right">Est. hrs</th><th class="right">Rate (K/hr)</th><th class="right">Line total</th></tr></thead>
+     <tbody>${lab}</tbody></table>
+     <button class="btn sm ghost" style="margin-top:10px" onclick="addLabour()">+ Add labour row</button>
+   </div>
+   <div class="panel ${denyClass}"><h3>Materials & parts</h3>
+     <table><thead><tr><th>Item code</th><th>Description</th><th class="right">Qty</th><th>Unit</th><th class="right">Unit cost</th><th class="right">Line total</th><th class="center">In inventory?</th></tr></thead>
+     <tbody>${mat}</tbody></table>
+     <div style="margin-top:10px;display:flex;gap:8px">
+       <button class="btn sm ghost" onclick="addMaterial(true)">+ Add inventory item</button>
+       <button class="btn sm" onclick="addMaterial(false)">+ Add non-inventory item</button>
+     </div>
+     <p class="mini" style="margin-top:8px">Zero / negative quantities are allowed at quoting — Gate 2 stops work until the part is actually available.</p>
+   </div>
+   <div class="row2">
+     <div class="panel"><h3>Currency & tax</h3>
+       <div class="kv"><span class="muted">Quote currency</span>
+         <select style="width:auto" onchange="curr=this.value;calc()"><option>PGK</option><option>AUD</option><option>USD</option></select></div>
+       <div class="kv"><span class="muted">GST rate</span><span>10%</span></div>
+       <div class="kv"><span class="muted">Zero-cost lines</span><span id="zeroflag"></span></div>
+     </div>
+     <div class="panel"><h3>Quote summary</h3>
+       <div class="totrow"><span class="muted">Total labour</span><span id="sumLab"></span></div>
+       <div class="totrow"><span class="muted">Total materials</span><span id="sumMat"></span></div>
+       <div class="totrow"><span class="muted">GST 10%</span><span id="sumGst"></span></div>
+       <div class="totrow grand"><span>Grand total</span><span class="amt" id="sumGrand"></span></div>
+       <div style="display:flex;gap:8px;margin-top:14px">
+         <button class="btn sm ${PERM.approve1.includes(acting)?'':'deny'}">Approve 1st tier (WM)</button>
+         <button class="btn sm ghost ${PERM.approve2.includes(acting)?'':'deny'}">Approve 2nd tier (OPS)</button>
+       </div>
+     </div>
+   </div>`;
+  calc();
+}
+function calc(){
+  let L=labour.reduce((s,l)=>s+l.hrs*l.rate,0);
+  let M=materials.reduce((s,m)=>s+m.qty*m.cost,0);
+  labour.forEach((l,i)=>{const e=document.getElementById('lt'+i);if(e)e.textContent=money(l.hrs*l.rate)});
+  materials.forEach((m,i)=>{const e=document.getElementById('mt'+i);if(e)e.textContent=money(m.qty*m.cost)});
+  const g=(L+M)*gst, gr=L+M+g;
+  const set=(id,v)=>{const e=document.getElementById(id);if(e)e.textContent=v};
+  set('sumLab',money(L));set('sumMat',money(M));set('sumGst',money(g));set('sumGrand',money(gr));
+  const zeros=materials.filter(m=>m.cost<=0).length;
+  set('zeroflag', zeros?('<span class="flag">'+zeros+' flagged</span>'):'none');
+  const zf=document.getElementById('zeroflag'); if(zf&&zeros) zf.innerHTML='<span class="flag">'+zeros+' flagged</span>';
+}
+function addLabour(){labour.push({stage:'New labour stage',hrs:0,rate:180});viewQuote();}
+function addMaterial(inv){materials.push({code:'',desc:inv?'New inventory item':'New non-inventory item',qty:1,unit:'ea',sup:'—',cost:0,inv:inv});viewQuote();}
+
+/* ---------------- Administration ---------------- */
+const USERS=[
+ {email:'danilo.magbual@akaliko.com.pg',name:'Danilo Magbual',role:'ADMIN',status:'Active'},
+ {email:'j.kaupa@akaliko.com.pg',name:'John Kaupa',role:'WM',status:'Active'},
+ {email:'s.aihi@akaliko.com.pg',name:'Sarah Aihi',role:'SALES',status:'Active'},
+ {email:'r.namaliu@akaliko.com.pg',name:'Robert Namaliu',role:'WHM',status:'Active'},
+ {email:'p.wari@akaliko.com.pg',name:'Peter Wari',role:'PROC',status:'Inactive'},
+];
+function viewAdmin(){
+  const isAdmin=acting==='ADMIN';
+  let rows=USERS.map((u,i)=>`<tr>
+    <td><b>${u.email}</b></td><td>${u.name}</td><td>${u.role}</td>
+    <td>${u.status==='Active'?'<span class="badge b-ready">Active</span>':'<span class="badge b-closed">Inactive</span>'}</td>
+    <td class="center">${isAdmin?`<button class="btn sm ghost" onclick="toggleUser(${i})">${u.status==='Active'?'Deactivate':'Reactivate'}</button>`:'<span class="mini">—</span>'}</td></tr>`).join('');
+  document.getElementById('view').innerHTML=`
+   <h2 class="page">Administration — Users</h2>
+   <p class="sub">Username is the user's email. Admin issues an initial password; user must change it on first login. Resigned staff are deactivated (records retained).</p>
+   ${isAdmin?'':'<div class="notice">Acting as <b>'+acting+'</b> — user administration requires the Tenant Administrator role.</div>'}
+   <div class="panel ${isAdmin?'':'deny'}"><h3>Add user</h3>
+     <div style="display:grid;grid-template-columns:1.4fr 1fr .8fr auto;gap:10px;align-items:end">
+       <div><label>Email (username)</label><input class="inp-sm" placeholder="name@akaliko.com.pg"></div>
+       <div><label>Full name</label><input class="inp-sm"></div>
+       <div><label>Role</label><select class="inp-sm"><option>STORE</option><option>WA</option><option>QUAL</option><option>PROD</option><option>WM</option><option>SALES</option><option>WHM</option><option>PROC</option><option>OPS</option><option>ACCT</option><option>DISP</option><option>ADMIN</option></select></div>
+       <button class="btn sm" onclick="alert('Initial temporary password generated and emailed. User must change it on first login.')">Create + issue password</button>
+     </div>
+   </div>
+   <table><thead><tr><th>Email / username</th><th>Name</th><th>Role</th><th>Status</th><th class="center">Action</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+function toggleUser(i){USERS[i].status=USERS[i].status==='Active'?'Inactive':'Active';viewAdmin();}
+</script>
+</body>
+</html>

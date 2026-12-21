@@ -1,0 +1,6 @@
+# WIP Command Center — internal application, not for public indexing.
+# This asks well-behaved crawlers to stay out. It is NOT access control:
+# security is enforced by Supabase Auth + row-level security.
+
+User-agent: *
+Disallow: /

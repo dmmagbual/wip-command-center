@@ -1,0 +1,12 @@
+# Business data and private files — never commit
+_archive/
+_backup_*.tar.gz
+FORMS/
+SAMPLE TRANSACTIONS/
+INVOICES AND BILLING/
+PICTURES/
+*.xlsx
+*.docx
+netlify.jpg
+.DS_Store
+Thumbs.db
